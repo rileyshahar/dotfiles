@@ -510,6 +510,7 @@ const COMPOSE = {
   bang_prefix: 14,
   q_prefix: 15,
   dash_dash_prefix: 16,
+  slash_prefix: 17,
 } as const;
 
 const COMPOSE_PARAMS = {
@@ -558,6 +559,7 @@ const COMPOSE_FIRSTS: readonly ComposeFirst[] = [
   { state: COMPOSE.dot_prefix, key: "period", mods: "" },
   { state: COMPOSE.bang_prefix, key: "1", mods: "shift" },
   { state: COMPOSE.q_prefix, key: "slash", mods: "shift" },
+  { state: COMPOSE.slash_prefix, key: "slash", mods: "" },
 ] as const;
 
 const accentPairs = (
@@ -623,6 +625,8 @@ const COMPOSE_SECONDS: readonly ComposeSecond[] = [
   { state: COMPOSE.dot_prefix, key: "period", mods: "", out: "…" }, // ..
   { state: COMPOSE.bang_prefix, key: "1", mods: "shift", out: "¡" }, // !!
   { state: COMPOSE.q_prefix, key: "slash", mods: "shift", out: "¿" }, // ??
+  { state: COMPOSE.slash_prefix, key: "l", mods: "", out: "ł" }, // /l
+  { state: COMPOSE.slash_prefix, key: "l", mods: "shift", out: "Ł" }, // /L
   { state: COMPOSE.dash_dash_prefix, key: "period", mods: "", out: "–" }, // --.
   { state: COMPOSE.dash_dash_prefix, key: "hyphen", mods: "", out: "—" }, // ---
 ] as const;
@@ -649,9 +653,12 @@ const composeSecondManip = ({ state, key, mods, out }: ComposeSecond) =>
     .to(setVar(VAR.COMPOSE, COMPOSE.off))
     .to(typeUnicode(out));
 
-const composeTransitionManip = (
-  { state, key, mods, nextState }: ComposeTransition,
-) =>
+const composeTransitionManip = ({
+  state,
+  key,
+  mods,
+  nextState,
+}: ComposeTransition) =>
   mapFrom(key, mods)
     .condition(composeIs(state))
     .to(setVar(VAR.COMPOSE, nextState))
@@ -725,20 +732,20 @@ const TAPPED_MODIFIERS: Array<{
       heldDown: { key_code: "right_command" },
     },
   },
-  {
-    from: "right_option",
-    opts: {
-      alone: { key_code: FN.RAYCAST_GOOGLE },
-      heldDown: { key_code: "right_option" },
-    },
-  },
-  {
-    from: "left_option",
-    opts: {
-      alone: { key_code: FN.RAYCAST_SEARCH_MENU_ITEMS },
-      heldDown: { key_code: "left_option" },
-    },
-  },
+  // {
+  //   from: "right_option",
+  //   opts: {
+  //     alone: { key_code: FN.RAYCAST_GOOGLE },
+  //     heldDown: { key_code: "right_option" },
+  //   },
+  // },
+  // {
+  //   from: "left_option",
+  //   opts: {
+  //     alone: { key_code: FN.RAYCAST_SEARCH_MENU_ITEMS },
+  //     heldDown: { key_code: "left_option" },
+  //   },
+  // },
   {
     from: "left_shift",
     opts: {
