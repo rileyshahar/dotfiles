@@ -1,17 +1,22 @@
 #!/usr/bin/env python3
 """Sort finished downloads from ~/media/inbox into ~/media/film and ~/media/tv.
 
-  tv/better-call-saul/s04/better-call-saul-s04-e01.mkv
+  tv/better-call-saul/s04/better-call-saul-s04-e01-smoke.mkv
   film/knives-out/knives-out.mp4       (subtitles: .en.srt, .en.sdh.srt, .en.forced.srt)
 
 Files are only ever renamed: never copied, never overwritten. Once everything
 worth keeping has left a download's folder, the folder goes to the Trash, along
-with any non-English subtitles in it. Anything unclear stays in the inbox.
+with any non-English subtitles in it, and .part files for things already in the
+library. Anything unclear stays in the inbox.
+
+Episode titles come from TVmaze, or failing that from the download's own name.
+With --retitle, add or correct the titles of episodes already in ~/media/tv.
 """
 from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -28,6 +33,12 @@ ALIASES = {
     "tng": "star-trek-the-next-generation",
     "tbbt": "the-big-bang-theory",
     "dr-who": "doctor-who",
+}
+
+# The right TVmaze show (the number in its tvmaze.com/shows/... address) when several
+# share a name, or when TVmaze's name for it is different.
+SHOW_IDS = {
+    "doctor-who": 210,  # 2005
 }
 
 VIDEO = {".mkv", ".mp4", ".m4v", ".avi", ".mov", ".webm", ".ts"}
@@ -58,6 +69,15 @@ DATE = re.compile(r"(?<!\d)(?:19|20)\d\d[ ._-]\d\d[ ._-]\d\d(?!\d)")
 EDITION = re.compile(
     r"[-](?:extended|unrated|remastered|theatrical|directors-cut|final-cut)(?:-(?:edition|cut))?$"
 )
+# Where the title ends and the release details begin, in a download's name.
+RELEASE = re.compile(
+    r"[\[({]|(?<![a-z0-9])(?:\d{3,4}[pi]|4k|uhd|web|web-?dl|web-?rip|blu-?ray|b[rd]-?rip|hdtv|dvd|dvdrip"
+    r"|[hx][ .]?26[45]|hevc|av1|10bit|amzn|nf|dsnp|hmax|hulu|repack|proper|internal|complete|multi|dual"
+    r"|subbed|dubbed|thai|french|german|italian|spanish|korean|japanese)(?![a-z0-9])",
+    re.I,
+)
+GENERIC = re.compile(r"(?:(?:episode|part|chapter)-)?\d*|tb[ad]")
+NUMBERED = re.compile(r"(?P<code>(?P<show>.+)-s(?P<season>\d\d+)(?P<numbers>(?:-e\d\d+)+))(?:-.*)?")
 AD = re.compile(rb"yts|yify|opensubtitles|downloaded from", re.I)
 
 
@@ -105,6 +125,15 @@ def episode(path: Path, root: Path) -> tuple[str, str, str] | None:
     return show, f"s{season:02}", "-".join(f"e{int(n):02}" for n in numbers)
 
 
+def title_in(path: Path) -> str:
+    """The episode title in a download's own name, if there is one."""
+    name = clean(path.stem)
+    rest = name[EPISODE.search(name).end() :]
+    cut = RELEASE.search(rest)
+    title = slug(rest[: cut.start()] if cut else rest)
+    return "" if GENERIC.fullmatch(title) else title
+
+
 def film(name: str) -> str | None:
     """Everything before the last year in the name, or None if there isn't one."""
     name = clean(name)
@@ -112,6 +141,65 @@ def film(name: str) -> str | None:
         return None
     years = [m for m in YEAR.finditer(name) if slug(name[: m.start()])]
     return EDITION.sub("", slug(name[: years[-1].start()])) if years else None
+
+
+# --- episode titles --------------------------------------------------------
+
+_titles: dict[str, dict[tuple[int, int], str]] = {}
+
+
+def tvmaze(path: str, **query: str):
+    # curl rather than urllib, which can't always find macOS's certificates
+    command = ["curl", "-fsS", "--max-time", "15", "--retry", "2", "-G", f"https://api.tvmaze.com{path}"]
+    for key, value in query.items():
+        command += ["--data-urlencode", f"{key}={value}"]
+    return json.loads(subprocess.run(command, check=True, capture_output=True, text=True).stdout)
+
+
+def find_show(show: str) -> int | None:
+    """The TVmaze id for a show. Only an exact match on the name will do."""
+    if show in SHOW_IDS:
+        return SHOW_IDS[show]
+    results = [r["show"] for r in tvmaze("/search/shows", q=show.replace("-", " "))]
+    label = lambda s: f"{s['name']} ({(s['premiered'] or '?')[:4]}, id {s['id']})"
+    exact = [s for s in results if slug(s["name"]) == show]
+    if not exact:
+        closest = f"; closest is {label(results[0])}" if results else ""
+        print(f"note   no TVmaze show called {show}{closest}. Set it in SHOW_IDS")
+        return None
+    if len(exact) > 1:
+        others = ", ".join(label(s) for s in exact[1:])
+        print(f"note   using {label(exact[0])} for {show}, not {others}. Change it in SHOW_IDS")
+    return exact[0]["id"]
+
+
+def titles(show: str) -> dict[tuple[int, int], str]:
+    """{(season, episode): title slug} for a show. Empty if it can't be looked up."""
+    if show not in _titles:
+        _titles[show] = {}
+        try:
+            number = find_show(show)
+            for e in tvmaze(f"/shows/{number}/episodes") if number else []:
+                title = slug(e["name"] or "")
+                # "Chapter 3: Schooltown Follies" is just "Schooltown Follies" as episode 3.
+                title = re.sub(rf"^(?:chapter|episode|part)-{e['number']}-", "", title)
+                if e["number"] and not GENERIC.fullmatch(title):
+                    _titles[show][e["season"], e["number"]] = title
+        except (OSError, subprocess.CalledProcessError, ValueError, KeyError, TypeError) as error:
+            reason = getattr(error, "stderr", None) or error
+            print(f"note   couldn't look up {show}: {str(reason).strip()}")
+    return _titles[show]
+
+
+def with_title(code: str, fallback: str = "") -> str:
+    """better-call-saul-s04-e01 -> better-call-saul-s04-e01-smoke"""
+    match = NUMBERED.fullmatch(code)
+    known = titles(match["show"])
+    numbers = [int(n) for n in re.findall(r"\d+", match["numbers"])]
+    found = [known.get((int(match["season"]), n), "") for n in numbers]
+    title = "-".join(dict.fromkeys(found)) if all(found) else fallback
+    # Leave room for the extension: file names can't be longer than 255 characters.
+    return f"{code}-{title}"[:200].rstrip("-") if title else code
 
 
 # --- subtitles -------------------------------------------------------------
@@ -173,6 +261,7 @@ class Plan:
         self.moves: list[tuple[Path, Path]] = []
         self.trash: list[Path] = []
         self.stuck: list[tuple[Path, str]] = []
+        self.targets: list[Path] = []
 
 
 def destination(video: Path, root: Path, only: bool) -> Path | None:
@@ -180,16 +269,37 @@ def destination(video: Path, root: Path, only: bool) -> Path | None:
     found = episode(video, root)
     if found:
         show, season, number = found
-        return MEDIA / "tv" / show / season / f"{show}-{season}-{number}"
+        name = with_title(f"{show}-{season}-{number}", title_in(video))
+        return MEDIA / "tv" / show / season / name
     title = film(video.stem)
     if not title and only and video.parent != root:
         title = film(video.relative_to(root).parts[0])
     return MEDIA / "film" / title / title if title else None
 
 
+def contents(target: Path) -> set[tuple[Path, str]]:
+    """What a video holds, titles aside: a film, or one or more episodes."""
+    match = NUMBERED.fullmatch(target.name)
+    if not match:
+        return {(target.parent, target.name)}
+    return {(target.parent, number) for number in re.findall(r"e\d+", match["numbers"])}
+
+
 def in_library(target: Path) -> bool:
-    """Is there already a video with this name, whatever its extension?"""
-    return any(target.with_name(target.name + ext).exists() for ext in VIDEO)
+    """Is there already a video of this, whatever its title or extension?"""
+    if not target.parent.is_dir():
+        return False
+    here = [f for f in target.parent.iterdir() if f.suffix.lower() in VIDEO]
+    return any(contents(target) & contents(f.with_suffix("")) for f in here)
+
+
+def expendable(part: Path, root: Path) -> bool:
+    """Is this .part junk, or something that's already in the library?"""
+    whole = part.with_suffix("")
+    if whole.suffix.lower() in JUNK:
+        return True
+    target = destination(whole, root, only=False) if whole.suffix.lower() in VIDEO else None
+    return target is not None and in_library(target)
 
 
 def is_sample(path: Path, biggest: int) -> bool:
@@ -199,9 +309,10 @@ def is_sample(path: Path, biggest: int) -> bool:
 
 def plan_download(files: list[Path], root: Path, folder: Path | None, plan: Plan) -> None:
     """Plan one download: a folder in the inbox, or all of the inbox's loose files."""
-    if folder and any(f.suffix.lower() == ".part" for f in files):
-        plan.stuck.append((folder, "still downloading"))
-        return
+    # Downloads in progress live in ~/media/incomplete, so a .part here is usually a file
+    # that was deselected in Transmission. It never blocks its finished neighbors.
+    parts = [f for f in files if f.suffix.lower() == ".part"]
+    files = [f for f in files if f not in parts]
 
     videos = [f for f in files if f.suffix.lower() in VIDEO]
     biggest = max((v.stat().st_size for v in videos), default=0)
@@ -225,7 +336,20 @@ def plan_download(files: list[Path], root: Path, folder: Path | None, plan: Plan
             stuck.append((video, f"already have {target.name}"))
         else:
             targets[video] = target
-            moves.append((video, target.with_name(target.name + video.suffix.lower())))
+
+    # Two videos of one thing: leave both, rather than guess which is wanted.
+    for video, target in list(targets.items()):
+        rivals = [t for v, t in targets.items() if v != video] + plan.targets
+        if any(contents(target) & contents(rival) for rival in rivals):
+            stuck.append((video, f"more than one file for {target.name}"))
+    for video, _ in stuck:
+        targets.pop(video, None)
+    plan.targets += targets.values()
+    moves += [(v, t.with_name(t.name + v.suffix.lower())) for v, t in targets.items()]
+
+    for part in parts:
+        if not expendable(part, root):
+            stuck.append((part, "unfinished, or skipped in Transmission"))
 
     for extra in extras:
         homes = {t.parent for t in targets.values()}
@@ -261,7 +385,7 @@ def plan_download(files: list[Path], root: Path, folder: Path | None, plan: Plan
         handled = VIDEO | SUBS | JUNK
         stuck += [(f, "unknown file type") for f in files if f.suffix.lower() not in handled]
 
-    # Two files headed for one name: leave both, rather than guess which is wanted.
+    # The same goes for anything else headed for one name.
     taken = [str(t).lower() for _, t in moves + plan.moves]
     for source, target in moves:
         if taken.count(str(target).lower()) > 1 or target.exists():
@@ -309,6 +433,27 @@ def make_plan(inbox: Path) -> Plan:
     return plan
 
 
+def plan_retitle(tv: Path) -> Plan:
+    plan = Plan()
+    for folder in sorted(p for p in tv.glob("*/s[0-9]*") if p.is_dir()):
+        files = sorted(f for f in folder.iterdir() if f.is_file() and not f.name.startswith("."))
+        for video in (f for f in files if f.suffix.lower() in VIDEO):
+            match = NUMBERED.fullmatch(video.stem)
+            if not match or match["show"] != folder.parent.name:
+                continue
+            name = with_title(match["code"])
+            if name in (match["code"], video.stem):  # no title found, or already right
+                continue
+            # Take the subtitles along: everything named like the video, up to a dot.
+            for file in (f for f in files if f.name.startswith(video.stem + ".")):
+                target = file.with_name(name + file.name[len(video.stem) :])
+                if target.exists():
+                    plan.stuck.append((file, f"{target.name} already exists"))
+                else:
+                    plan.moves.append((file, target))
+    return plan
+
+
 # --- doing -----------------------------------------------------------------
 
 
@@ -335,7 +480,11 @@ def main() -> int:
     parser.add_argument("inbox", nargs="?", type=Path, default=MEDIA / "inbox")
     parser.add_argument("-n", "--dry-run", action="store_true", help="show the plan and stop")
     parser.add_argument("-y", "--yes", action="store_true", help="don't ask before moving")
+    parser.add_argument("--retitle", action="store_true", help="title the episodes already in tv")
     args = parser.parse_args()
+
+    if args.retitle:
+        return carry_out(plan_retitle(MEDIA / "tv"), MEDIA / "tv", args)
 
     inbox = args.inbox.expanduser().resolve()
     if not inbox.is_dir():
@@ -343,16 +492,21 @@ def main() -> int:
     if inbox in [MEDIA.resolve(), *MEDIA.resolve().parents, *((MEDIA / d).resolve() for d in ("film", "tv"))]:
         parser.error(f"{inbox} isn't an inbox")
 
-    plan = make_plan(inbox)
+    return carry_out(make_plan(inbox), inbox, args)
+
+
+def carry_out(plan: Plan, inbox: Path, args: argparse.Namespace) -> int:
+    """Show the plan, ask, and do it. Paths are shown relative to inbox."""
     for source, target in plan.moves:
-        print(f"move   {source.relative_to(inbox)}\n    -> {target.relative_to(MEDIA)}")
+        shown = target.name if target.parent == source.parent else target.relative_to(MEDIA)
+        print(f"move   {source.relative_to(inbox)}\n    -> {shown}")
     for path in plan.trash:
         print(f"trash  {path.relative_to(inbox)}")
     for path, why in plan.stuck:
         print(f"leave  {path.relative_to(inbox)}  ({why})")
 
     if not plan.moves and not plan.trash:
-        print("nothing to sort")
+        print("nothing to do")
         return 0
     if args.dry_run:
         return 0
