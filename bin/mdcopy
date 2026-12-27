@@ -1,0 +1,25 @@
+#!/bin/bash
+set -euo pipefail
+
+file="${1:?Usage: mdcopy FILE.md}"
+
+tmp=$(mktemp)
+trap 'rm -f "$tmp"' EXIT
+
+pandoc --from=gfm --to=rtf "$file" > "$tmp"
+
+swift - "$tmp" <<'SWIFT'
+import AppKit
+import Foundation
+
+let path = CommandLine.arguments[1]
+let data = try Data(contentsOf: URL(fileURLWithPath: path))
+
+let pb = NSPasteboard.general
+pb.clearContents()
+
+guard pb.setData(data, forType: .rtf) else {
+    fputs("Failed to copy RTF to clipboard\n", stderr)
+    exit(1)
+}
+SWIFT

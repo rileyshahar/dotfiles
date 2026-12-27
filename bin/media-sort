@@ -1,0 +1,381 @@
+#!/usr/bin/env python3
+"""Sort finished downloads from ~/media/inbox into ~/media/film and ~/media/tv.
+
+  tv/better-call-saul/s04/better-call-saul-s04-e01.mkv
+  film/knives-out/knives-out.mp4       (subtitles: .en.srt, .en.sdh.srt, .en.forced.srt)
+
+Files are only ever renamed: never copied, never overwritten. Once everything
+worth keeping has left a download's folder, the folder goes to the Trash, along
+with any non-English subtitles in it. Anything unclear stays in the inbox.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import os
+import re
+import shutil
+import subprocess
+import sys
+import unicodedata
+from pathlib import Path
+
+MEDIA = Path(os.environ.get("MEDIA_DIR", "~/media")).expanduser()
+
+# Names that downloads abbreviate -> the name to file them under.
+ALIASES = {
+    "star-trek-tng": "star-trek-the-next-generation",
+    "tng": "star-trek-the-next-generation",
+    "tbbt": "the-big-bang-theory",
+    "dr-who": "doctor-who",
+}
+
+VIDEO = {".mkv", ".mp4", ".m4v", ".avi", ".mov", ".webm", ".ts"}
+SUBS = {".srt", ".ass", ".ssa", ".vtt", ".idx", ".sub"}
+JUNK = {".txt", ".nfo", ".jpg", ".jpeg", ".png", ".gif", ".url", ".website", ".sfv", ".md5"}
+EXTRAS = {"featurettes", "extras", "bonus", "behind the scenes", "deleted scenes", "interviews"}
+
+ENGLISH = {"en", "eng", "english"}
+SDH = {"sdh", "hi", "cc"}
+OTHER_LANGS = set(
+    """ara arabic baq eus bul bulgarian cat chi zho chinese cze ces czech dan danish dut nld dutch
+    est fil fin finnish fre fra french ger deu german glg gre ell greek heb hebrew hin hindi hrv
+    croatian hun hungarian ice isl ind indonesian ita italian jpn japanese kor korean lav lit may
+    msa malay nor nob norwegian per fas pol polish por portuguese rum ron romanian rus russian slo
+    slk slv spa spanish srp swe swedish tam tel tha thai tur turkish ukr ukrainian vie vietnamese
+    ar bg cs da de el es et fa fi fr he hr hu id it ja ko lt lv ms nl no pl pt ro ru sk sl sr sv
+    th tr uk vi zh""".split()
+)
+
+EPISODE = re.compile(
+    r"(?<![a-z0-9])(?:s(?P<s>\d{1,2})[ ._-]*e(?P<e>\d{1,3})(?P<more>(?:[ ._-]*e\d{1,3})*)"
+    r"|(?P<s2>\d{1,2})x(?P<e2>\d{2,3}))(?![0-9])",
+    re.I,
+)
+SEASON = re.compile(r"(?<![a-z0-9])(?:s\d{1,2}|seasons?[ ._-]*\d+|complete)(?![a-z0-9])", re.I)
+YEAR = re.compile(r"(?<![0-9a-z])(?:19|20)\d\d(?![0-9a-z])", re.I)
+DATE = re.compile(r"(?<!\d)(?:19|20)\d\d[ ._-]\d\d[ ._-]\d\d(?!\d)")
+EDITION = re.compile(
+    r"[-](?:extended|unrated|remastered|theatrical|directors-cut|final-cut)(?:-(?:edition|cut))?$"
+)
+AD = re.compile(rb"yts|yify|opensubtitles|downloaded from", re.I)
+
+
+# --- names -----------------------------------------------------------------
+
+
+def slug(text: str) -> str:
+    text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode().lower()
+    text = re.sub(r"['`]", "", text.replace("&", " and "))
+    text = re.sub(r"[^a-z0-9]+", "-", text).strip("-")
+    return ALIASES.get(text, text)
+
+
+def clean(name: str) -> str:
+    """Drop a leading 'www.Site.org - ' or '[Group]'."""
+    name = re.sub(r"^\s*www\.\S+\s+-+\s+", "", name, flags=re.I)
+    return re.sub(r"^\s*\[[^\]]*\]\s*", "", name)
+
+
+def show_name(text: str) -> str:
+    """Slug for a show, without a trailing year (Doctor.Who.2005 -> doctor-who)."""
+    years = [m for m in YEAR.finditer(text) if slug(text[: m.start()])]
+    if years and not slug(text[years[-1].end() :]):
+        text = text[: years[-1].start()]
+    return slug(text)
+
+
+def episode(path: Path, root: Path) -> tuple[str, str, str] | None:
+    """(show, season, 'e01' or 'e01-e02'), from the file name or its folders."""
+    match = EPISODE.search(clean(path.stem))
+    if not match:
+        return None
+    season = int(match["s"] or match["s2"])
+    first = match["e"] or match["e2"]
+    numbers = [first] + re.findall(r"\d+", match["more"] or "")
+    show = show_name(clean(path.stem)[: match.start()])
+    for folder in path.relative_to(root).parents:
+        if show:
+            break
+        name = clean(folder.name)
+        cut = EPISODE.search(name) or SEASON.search(name)
+        show = show_name(name[: cut.start()] if cut else name)
+    if not show:
+        return None
+    return show, f"s{season:02}", "-".join(f"e{int(n):02}" for n in numbers)
+
+
+def film(name: str) -> str | None:
+    """Everything before the last year in the name, or None if there isn't one."""
+    name = clean(name)
+    if DATE.search(name):  # a talk show or similar, not a film
+        return None
+    years = [m for m in YEAR.finditer(name) if slug(name[: m.start()])]
+    return EDITION.sub("", slug(name[: years[-1].start()])) if years else None
+
+
+# --- subtitles -------------------------------------------------------------
+
+
+def language(path: Path, video: Path) -> tuple[str, str]:
+    """('en' | 'other' | '', flag), from whatever the name adds to the video's name."""
+    stem, base = path.stem, video.stem
+    if stem.lower().startswith(base.lower()):
+        stem = stem[len(base) :]
+    elif EPISODE.search(stem):
+        stem = stem[EPISODE.search(stem).end() :]
+    words = re.findall(r"[a-z]+", stem.lower())
+    flag = "forced" if "forced" in words else "sdh" if SDH & set(words) else ""
+    # Two-letter codes are also ordinary words, so only trust one at the end.
+    named = [w for w in words if w not in SDH | {"forced"}]
+    known = {w for w in named if len(w) > 2} | set(named[-1:])
+    if known & ENGLISH:
+        return "en", flag
+    if known & OTHER_LANGS:
+        return "other", flag
+    # A bare match for the video's own name is the default subtitle: English.
+    return ("en" if not named or EPISODE.search(path.stem) else ""), flag
+
+
+def label_english(subs: list[tuple[Path, str]]) -> tuple[dict[Path, str], list[Path]]:
+    """Work out which English .srt is plain, SDH, or forced. Returns (labels, discards)."""
+    labels: dict[Path, str] = {}
+    discard, seen, plain = [], set(), []
+    # Flagged files first, so of two identical files we keep the one that says what it is.
+    for path, flag in sorted(subs, key=lambda s: (not s[1], str(s[0]))):
+        data = path.read_bytes()
+        digest = hashlib.sha256(data).digest()
+        cues = data.count(b"-->")
+        if digest in seen or (0 < cues < 10 and len(AD.findall(data)) >= cues / 2):
+            discard.append(path)
+            continue
+        seen.add(digest)
+        if flag:
+            labels[path] = flag
+        else:
+            plain.append((path, len(data), cues, len(re.findall(rb"(?m)^\W*[\[(]", data))))
+    largest = max((size for _, size, _, _ in plain), default=0)
+    for path, size, cues, brackets in plain:
+        if cues and (size < 10_000 or size < largest / 4):
+            labels[path] = "forced"
+        elif len(plain) > 1 and cues and brackets / cues > 0.04:
+            labels[path] = "sdh"
+        else:
+            labels[path] = ""
+    return labels, discard
+
+
+# --- planning --------------------------------------------------------------
+
+
+class Plan:
+    def __init__(self) -> None:
+        self.moves: list[tuple[Path, Path]] = []
+        self.trash: list[Path] = []
+        self.stuck: list[tuple[Path, str]] = []
+
+
+def destination(video: Path, root: Path, only: bool) -> Path | None:
+    """Where a video goes, without its extension."""
+    found = episode(video, root)
+    if found:
+        show, season, number = found
+        return MEDIA / "tv" / show / season / f"{show}-{season}-{number}"
+    title = film(video.stem)
+    if not title and only and video.parent != root:
+        title = film(video.relative_to(root).parts[0])
+    return MEDIA / "film" / title / title if title else None
+
+
+def in_library(target: Path) -> bool:
+    """Is there already a video with this name, whatever its extension?"""
+    return any(target.with_name(target.name + ext).exists() for ext in VIDEO)
+
+
+def is_sample(path: Path, biggest: int) -> bool:
+    promo = re.search(r"(?<![a-z])sample(?![a-z])|^(etrg|rarbg)", path.stem, re.I)
+    return bool(promo) and path.stat().st_size < biggest / 10
+
+
+def plan_download(files: list[Path], root: Path, folder: Path | None, plan: Plan) -> None:
+    """Plan one download: a folder in the inbox, or all of the inbox's loose files."""
+    if folder and any(f.suffix.lower() == ".part" for f in files):
+        plan.stuck.append((folder, "still downloading"))
+        return
+
+    videos = [f for f in files if f.suffix.lower() in VIDEO]
+    biggest = max((v.stat().st_size for v in videos), default=0)
+    if folder:
+        videos = [v for v in videos if not is_sample(v, biggest)]
+    extras = [
+        v for v in videos if folder and EXTRAS & {p.lower() for p in v.relative_to(folder).parts[:-1]}
+    ]
+    videos = [v for v in videos if v not in extras]
+
+    moves: list[tuple[Path, Path]] = []
+    stuck: list[tuple[Path, str]] = []
+    discard: list[Path] = []
+    targets: dict[Path, Path] = {}
+
+    for video in videos:
+        target = destination(video, root, only=len(videos) == 1)
+        if target is None:
+            stuck.append((video, "can't tell what this is"))
+        elif in_library(target):
+            stuck.append((video, f"already have {target.name}"))
+        else:
+            targets[video] = target
+            moves.append((video, target.with_name(target.name + video.suffix.lower())))
+
+    for extra in extras:
+        homes = {t.parent for t in targets.values()}
+        if len(homes) == 1:
+            name = slug(extra.stem) + extra.suffix.lower()
+            moves.append((extra, homes.pop() / "featurettes" / name))
+        else:
+            stuck.append((extra, "can't tell what this belongs to"))
+
+    english: dict[Path, list[tuple[Path, str]]] = {}
+    for sub in (f for f in files if f.suffix.lower() in SUBS):
+        video = match_video(sub, videos, root, folder)
+        if video not in targets:
+            stuck.append((sub, "no video to go with"))
+            continue
+        lang, flag = language(sub, video)
+        if sub.suffix.lower() in {".idx", ".sub"}:  # one pair holds every language
+            moves.append((sub, targets[video].with_name(targets[video].name + sub.suffix.lower())))
+        elif lang == "en":
+            english.setdefault(video, []).append((sub, flag))
+        elif lang == "other":
+            discard.append(sub)
+        else:
+            stuck.append((sub, "can't tell what language this is"))
+    for video, subs in english.items():
+        labels, unwanted = label_english(subs)
+        discard += unwanted
+        for sub, flag in labels.items():
+            tag = f".en.{flag}" if flag else ".en"
+            moves.append((sub, targets[video].with_name(targets[video].name + tag + sub.suffix.lower())))
+
+    if folder:
+        handled = VIDEO | SUBS | JUNK
+        stuck += [(f, "unknown file type") for f in files if f.suffix.lower() not in handled]
+
+    # Two files headed for one name: leave both, rather than guess which is wanted.
+    taken = [str(t).lower() for _, t in moves + plan.moves]
+    for source, target in moves:
+        if taken.count(str(target).lower()) > 1 or target.exists():
+            stuck.append((source, f"more than one file would be {target.name}"))
+        else:
+            plan.moves.append((source, target))
+    plan.stuck += stuck
+
+    if not folder:
+        plan.trash += discard
+    elif not stuck and moves:
+        plan.trash.append(folder)
+    elif not stuck:
+        plan.stuck.append((folder, "no videos in here"))
+
+
+def match_video(sub: Path, videos: list[Path], root: Path, folder: Path | None) -> Path | None:
+    """The video a subtitle belongs to: same name, same episode, or the only one there."""
+    same = [v for v in videos if sub.stem.lower().startswith(v.stem.lower())]
+    if same:
+        return max(same, key=lambda v: len(v.stem))
+    for part in [sub.stem] + [p.name for p in sub.relative_to(root).parents if p.name]:
+        code = EPISODE.search(part)
+        if code:
+            key = (int(code["s"] or code["s2"]), int(code["e"] or code["e2"]))
+            hits = []
+            for video in videos:
+                other = EPISODE.search(video.stem)
+                if other and key == (int(other["s"] or other["s2"]), int(other["e"] or other["e2"])):
+                    hits.append(video)
+            if folder is None:  # loose files: the show has to match as well
+                hits = [v for v in hits if (episode(v, root) or ())[:1] == (episode(sub, root) or ())[:1]]
+            return hits[0] if len(hits) == 1 else None
+    return videos[0] if folder and len(videos) == 1 else None
+
+
+def make_plan(inbox: Path) -> Plan:
+    plan = Plan()
+    entries = sorted(p for p in inbox.iterdir() if not p.name.startswith("."))
+    loose = [p for p in entries if p.is_file() and p.suffix.lower() != ".part"]
+    plan_download(loose, inbox, None, plan)
+    for folder in (p for p in entries if p.is_dir() and not p.is_symlink()):
+        files = [p for p in sorted(folder.rglob("*")) if p.is_file() and not p.name.startswith(".")]
+        plan_download(files, inbox, folder, plan)
+    return plan
+
+
+# --- doing -----------------------------------------------------------------
+
+
+def move(source: Path, target: Path) -> None:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if target.exists():
+        raise FileExistsError(f"{target} already exists")
+    os.rename(source, target)  # unlike shutil.move, fails rather than copying across disks
+
+
+def to_trash(path: Path) -> None:
+    if shutil.which("trash"):
+        command = ["trash", str(path)]
+    else:
+        script = 'on run argv\ntell application "Finder" to delete (POSIX file (item 1 of argv) as alias)\nend run'
+        command = ["osascript", "-e", script, str(path)]
+    subprocess.run(command, check=True, stdout=subprocess.DEVNULL)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument("inbox", nargs="?", type=Path, default=MEDIA / "inbox")
+    parser.add_argument("-n", "--dry-run", action="store_true", help="show the plan and stop")
+    parser.add_argument("-y", "--yes", action="store_true", help="don't ask before moving")
+    args = parser.parse_args()
+
+    inbox = args.inbox.expanduser().resolve()
+    if not inbox.is_dir():
+        parser.error(f"no such folder: {inbox}")
+    if inbox in [MEDIA.resolve(), *MEDIA.resolve().parents, *((MEDIA / d).resolve() for d in ("film", "tv"))]:
+        parser.error(f"{inbox} isn't an inbox")
+
+    plan = make_plan(inbox)
+    for source, target in plan.moves:
+        print(f"move   {source.relative_to(inbox)}\n    -> {target.relative_to(MEDIA)}")
+    for path in plan.trash:
+        print(f"trash  {path.relative_to(inbox)}")
+    for path, why in plan.stuck:
+        print(f"leave  {path.relative_to(inbox)}  ({why})")
+
+    if not plan.moves and not plan.trash:
+        print("nothing to sort")
+        return 0
+    if args.dry_run:
+        return 0
+    if not args.yes and input("\nproceed? [y/N] ").strip().lower() not in {"y", "yes"}:
+        return 1
+
+    failed = []
+    for source, target in plan.moves:
+        try:
+            move(source, target)
+        except OSError as error:
+            failed.append(source)
+            print(f"failed {source.relative_to(inbox)}: {error}", file=sys.stderr)
+    for path in plan.trash:
+        if any(path in f.parents for f in failed):
+            continue
+        try:
+            to_trash(path)
+        except (OSError, subprocess.CalledProcessError) as error:
+            failed.append(path)
+            print(f"couldn't trash {path.relative_to(inbox)}: {error}", file=sys.stderr)
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

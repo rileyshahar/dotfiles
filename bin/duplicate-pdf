@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+uv run --with pypdf --no-project -- python - "$@" <<'PY'
+import argparse
+from pathlib import Path
+
+from pypdf import PdfReader, PdfWriter
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="Duplicate a PDF N times into a single output PDF."
+    )
+    parser.add_argument("input_pdf", type=Path)
+    parser.add_argument("n", type=int)
+    parser.add_argument("output_pdf", type=Path)
+    args = parser.parse_args()
+
+    if args.n < 1:
+        parser.error("n must be at least 1")
+
+    if not args.input_pdf.is_file():
+        parser.error(f"Input file does not exist: {args.input_pdf}")
+
+    if args.input_pdf.resolve() == args.output_pdf.resolve():
+        parser.error("Input and output paths must be different")
+
+    reader = PdfReader(args.input_pdf)
+    writer = PdfWriter()
+
+    for _ in range(args.n):
+        for page in reader.pages:
+            writer.add_page(page)
+
+    args.output_pdf.parent.mkdir(parents=True, exist_ok=True)
+
+    with args.output_pdf.open("wb") as f:
+        writer.write(f)
+
+    print(
+        f"Created {args.output_pdf}: "
+        f"{len(reader.pages)} × {args.n} = "
+        f"{len(reader.pages) * args.n} pages"
+    )
+
+
+if __name__ == "__main__":
+    main()
+PY
