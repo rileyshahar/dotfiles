@@ -29,6 +29,41 @@ local function focusNextVisibleWindow()
 	wins[1]:focus()
 end
 
+local function focusScreen(getTarget)
+	local current = hs.window.focusedWindow()
+	local screen = current and current:screen() or hs.mouse.getCurrentScreen()
+	local target = getTarget(screen)
+	if not target then
+		return
+	end -- no monitor in that direction
+
+	-- orderedWindows() is front-to-back, so the first match is the topmost
+	for _, w in ipairs(hs.window.orderedWindows()) do
+		if w:screen():id() == target:id() and w:isStandard() and w:isVisible() then
+			w:focus()
+			hs.mouse.absolutePosition(w:frame().center)
+			return
+		end
+	end
+
+	-- Empty screen: just move the pointer there
+	hs.mouse.absolutePosition(target:frame().center)
+end
+
+local hyper = { "ctrl", "alt", "cmd" }
+
+hs.hotkey.bind(hyper, "h", function()
+	focusScreen(function(s)
+		return s:toWest()
+	end)
+end)
+
+hs.hotkey.bind(hyper, "l", function()
+	focusScreen(function(s)
+		return s:toEast()
+	end)
+end)
+
 hs.hotkey.bind("alt", "l", focusNextVisibleWindow)
 hs.hotkey.bind("alt", "h", focusNextVisibleWindow)
 
