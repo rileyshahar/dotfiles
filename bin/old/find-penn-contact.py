@@ -16,7 +16,7 @@ from urllib.request import Request, urlopen
 # Kept out of the repo, one NAME=value per line:
 #   PENN_SHEETS_ACCESS_TOKEN     Google OAuth token with spreadsheets.readonly scope
 #   PENN_CONTACTS_SPREADSHEET_ID the long ID in the contact sheet's URL
-SECRETS = Path(__file__).resolve().with_name("secrets.env")
+SECRETS = Path(__file__).resolve().parents[1] / "raycast" / "secrets.env"
 
 
 def secret(name):
