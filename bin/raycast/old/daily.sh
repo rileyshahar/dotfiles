@@ -21,7 +21,7 @@ export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PAT
 #
 # Or set this to a vault name, for example:
 # VAULT_NAME="My Notes"
-VAULT_NAME=""
+VAULT_NAME="Life"
 
 # -----------------------------------------------------------------------------
 # Helpers
