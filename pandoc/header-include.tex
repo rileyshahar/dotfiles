@@ -1,18 +1,19 @@
-% Originally adapted from Zajj Daugherty's template, https://people.reed.edu/~zdaugherty/index.html.
+% Originally adapted from Zajj Daugherty's template,
+% https://people.reed.edu/~zdaugherty/index.html.
 
 \usepackage{amsfonts, amscd, amssymb, amsthm, amsmath}
 \usepackage{
-	adjustbox,
-	capt-of,
-	enumerate,
-	fancyhdr,
-	float,
-	mathtools,
-	multicol,
-	natbib,
-	pifont,
-	tabularx,
-	tikz-cd,
+  adjustbox,
+  capt-of,
+  enumerate,
+  fancyhdr,
+  float,
+  mathtools,
+  multicol,
+  natbib,
+  pifont,
+  tabularx,
+  tikz-cd,
 }
 \usepackage[section]{placeins}
 \usepackage[colorlinks=true, linkcolor=blue]{hyperref}
@@ -40,6 +41,11 @@
 \theoremstyle{remark}
 \newtheorem*{rmk}{Remark}
 \newtheorem*{notation}{Notation}
+
+% \RequirePackage[T1]{fontenc}
+% \RequirePackage[tt=false, type1=true]{libertine}
+% \RequirePackage[varqu]{zi4}
+% \RequirePackage[libertine]{newtxmath}
 
 %% ALPHABETS %%
 \def\cA{\mathcal{A}}
@@ -118,6 +124,6 @@
 % pandoc hack: https://stackoverflow.com/a/41005796
 \newcommand{\hideFromPandoc}[1]{#1}
 \hideFromPandoc{
-	\let\Begin\begin
-	\let\End\end
+  \let\Begin\begin
+  \let\End\end
 }

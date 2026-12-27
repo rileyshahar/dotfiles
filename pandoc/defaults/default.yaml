@@ -1,9 +1,18 @@
 # template: letter
-# note that structured variables may be specified:
+
+pdf-engine: lualatex
+
+variables:
+  mainfont: "Libertinus Serif"
+  mathfont: "Libertinus Math"
+  sansfont: "Libertinus Sans"
+  monofont: "Libertinus Mono"
+  fontsize: 11pt
+  geometry: margin=1in
+
 metadata:
   author:
     - Riley Shahar
-  geometry: margin=1in
 
 include-in-header:
-  - /home/riley/.config/pandoc/header-include.tex
+  - /Users/riley/.config/pandoc/header-include.tex
