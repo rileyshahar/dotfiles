@@ -5,6 +5,7 @@ require("detect_input")
 require("widget")
 require("todoist")
 require("windows")
+require("voice_search")
 require("edit_anywhere")
 
 -- apple script
