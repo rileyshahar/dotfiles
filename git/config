@@ -13,6 +13,18 @@
 [pull]
   ff = only
 
+[push]
+  autoSetupRemote = true
+
+[fetch]
+  prune = true
+
+[merge]
+  conflictStyle = zdiff3
+
+[rerere]
+  enabled = true
+
 [diff]
 	# external = difft TODO: can difftastic integrate with delta
   renames = copies
@@ -26,6 +38,9 @@
 
 [gpg]
   format = ssh
+
+[gpg "ssh"]
+  allowedSignersFile = ~/.config/git/allowed_signers
 
 [tag]
   forceSignAnnotated = true
