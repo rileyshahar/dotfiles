@@ -61,7 +61,7 @@ set fish_color_autosuggestion white
 set fish_color_cancel -r
 
 # configure path
-set fish_user_paths $DOTFILES_DIR/bin $PYENV_ROOT/shims /bin/usr/local/opt/ruby/bin $CARGO_HOME/bin /usr/local/opt/llvm/bin/ $XDG_DATA_HOME/gem/ruby/3.0.0/bin $XDG_DATA_HOME/bin $XDG_CONFIG_HOME/emacs/bin $HOME/.local/bin
+set fish_user_paths $DOTFILES_DIR/bin $CARGO_HOME/bin $HOME/.local/bin
 
 # direnv
 if test -x direnv
@@ -137,7 +137,6 @@ end
 
 ### ABBREVIATIONS
 abbr -a e $EDITOR
-abbr -a emacs "emacsclient -c -a 'emacs'"
 
 # python
 abbr -a p python
@@ -171,23 +170,14 @@ abbr -a gls git log --color=always --decorate --graph --date=relative \
 abbr -a gu git ls-files --other --exclude-standard # "git untracked"
 abbr -a gd upto_git
 
-# taskwarrior
-abbr -a t task
-abbr -a to taskopen --config=$XDG_CONFIG_HOME/task/taskopenrc
-abbr -a taskopen taskopen --config=$XDG_CONFIG_HOME/task/taskopenrc
-
 # misc
 abbr -a mc mkdir-cd
 abbr -a mld mv "~/downloads/(ls -t -A ~/downloads/ | head -1)" . # move last download
 abbr -a mls mv "~/screenshots/(ls -t -A ~/screenshots/ | head -1)" . # move last screenshot
 abbr -a o open
-abbr -a h fancy-help
 abbr -a m make
-abbr -a j just
-abbr -a i paru # install
-abbr -a yay echo "type `i`" # for muscle memory
+abbr -a i brew install
 abbr -a ckc cookiecutter
-abbr -a mail hydroxide serve \>$XDG_DATA_HOME/hydroxide/hydroxide.log \& \; aerc
 
 # kittens :)
 # if type -q kitty and test $TERM = xterm-kitty
