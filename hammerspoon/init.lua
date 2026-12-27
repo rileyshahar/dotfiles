@@ -5,6 +5,7 @@ require("detect_input")
 require("widget")
 require("todoist")
 require("windows")
+require("edit_anywhere")
 
 -- apple script
 hs.allowAppleScript(true)
