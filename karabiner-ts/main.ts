@@ -147,6 +147,12 @@ type KeySpec = {
   to: ToEvent;
 };
 
+// Defines a rule but leaves it switched off in Karabiner.
+const disabled = (builder: ReturnType<typeof rule>) => ({
+  ...builder.build(),
+  enabled: false,
+});
+
 const appConfig = (name: string, bundleId: string, keys: readonly KeySpec[]) =>
   rule(`[vim] ${name} (app only)`).manipulators(
     keys.map(({ from, fromMods, to }) =>
@@ -1015,9 +1021,11 @@ const rules = [
     // ...modeTransition("spacebar", "nrm", "app"),
   ]),
 
-  appConfig("apple mail", "com.apple.mail", APP_MAIL_KEYS),
-  appConfig("apple mail", "com.apple.Safari", APP_SAFARI_KEYS),
-  appConfig("skim", "net.sourceforge.skim-app.skim", APP_SKIM_KEYS),
+  disabled(appConfig("apple mail", "com.apple.mail", APP_MAIL_KEYS)),
+  disabled(appConfig("apple mail", "com.apple.Safari", APP_SAFARI_KEYS)),
+  disabled(
+    appConfig("skim", "net.sourceforge.skim-app.skim", APP_SKIM_KEYS),
+  ),
 
   /*
   rule("[vim] movement").manipulators([
