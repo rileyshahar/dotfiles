@@ -12,13 +12,13 @@ conf.d
 Session.vim
 xmonad/.stack-work
 xmonad/stack.yaml.lock
-qutebrowser/autoconfig.yml
-qutebrowser/qsettings/QtProject.conf
-qutebrowser/bookmarks/urls
+old/qutebrowser/autoconfig.yml
+old/qutebrowser/qsettings/QtProject.conf
+old/qutebrowser/bookmarks/urls
 emacs/auto-save-list
 emacs/straight
 emacs/transient
 emacs/custom.el
-task/*.pem
+old/task/*.pem
 bin/drive-credentials
 bin/raycast/secrets.env
