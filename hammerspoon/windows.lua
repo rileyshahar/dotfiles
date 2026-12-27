@@ -91,13 +91,15 @@ hs.hotkey.bind({ "alt", "ctrl" }, "j", function()
 	sendToBack()
 end)
 
-hs.hotkey.bind({ "alt", "ctrl" }, "h", function()
+function moveFrontmostToLeftHalf()
 	local win = frontmostWindow()
 
 	if win then
 		win:moveToUnit({ x = 0, y = 0, w = 0.5, h = 1 }, 0)
 	end
-end)
+end
+
+hs.hotkey.bind({ "alt", "ctrl" }, "h", moveFrontmostToLeftHalf)
 
 hs.hotkey.bind({ "alt", "ctrl" }, "l", function()
 	local win = frontmostWindow()
@@ -117,5 +119,6 @@ end)
 
 return {
 	fullscreenFrontmost = fullscreenFrontmost,
+	moveFrontmostToLeftHalf = moveFrontmostToLeftHalf,
 	sendToBack = sendToBack,
 }
