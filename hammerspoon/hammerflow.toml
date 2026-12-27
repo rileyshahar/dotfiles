@@ -12,7 +12,6 @@ n = "Neovide"
 N = ["cmd:neovide", "Neovide"]
 b = "Firefox"
 c = "Fantastical"
-t = "Todoist"
 g = ["input:https://google.com/search?q={input}", "google"]
 
 [s]

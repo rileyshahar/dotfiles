@@ -3,7 +3,6 @@ require("hs.window")
 require("utils")
 require("detect_input")
 require("widget")
-require("todoist")
 require("windows")
 require("voice_search")
 require("edit_anywhere")
@@ -29,6 +28,7 @@ _G.exports = {
 	showWidget = showWidget,
 	hideWidget = hideWidget,
 	fullscreenFrontmost = fullscreenFrontmost,
+	moveFrontmostToLeftHalf = moveFrontmostToLeftHalf,
 	sendToBack = sendToBack,
 	setMode = setMode,
 }
